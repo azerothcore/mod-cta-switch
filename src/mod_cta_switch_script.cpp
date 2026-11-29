@@ -2,11 +2,15 @@
  * Copyright (C) 2016+ AzerothCore <www.azerothcore.org>, released under GNU AGPL v3 license: https://github.com/azerothcore/azerothcore-wotlk/blob/master/LICENSE-AGPL3
  */
 
-#include "ScriptMgr.h"
 #include "Config.h"
+#include "GameEventMgr.h"
+#include "ScriptMgr.h"
+#include <algorithm>
 
 enum EventIds
 {
+    EVENT_LOVE_IS_IN_THE_AIR         = 8,
+    EVENT_CHILDRENS_WEEK             = 10,
     EVENT_CTA_ALTERAC_VALLEY         = 18,
     EVENT_CTA_WARSONG_GULCH          = 19,
     EVENT_CTA_ARATHI_BASIN           = 20,
@@ -16,8 +20,86 @@ enum EventIds
     EVENT_HOURLY_BELLS               = 73,
 };
 
+static std::vector<uint16> const CTAEvents = { EVENT_CTA_ALTERAC_VALLEY, EVENT_CTA_ARATHI_BASIN, EVENT_CTA_WARSONG_GULCH,
+    EVENT_CTA_EYE_OF_THE_STORM, EVENT_CTA_ISLE_OF_CONQUEST, EVENT_CTA_STRAND_OF_THE_ANCIENTS };
+
+// CTA forced while a holiday whose achievements need battleground objectives is running
+static std::vector<std::pair<uint16, uint16>> const HolidayRequiredCTAs =
+{
+    // School of Hard Knocks (1786); its WSG, AB and EotS objectives get no CTA
+    { EVENT_CHILDRENS_WEEK, EVENT_CTA_ALTERAC_VALLEY },
+    // I Pitied The Fool (1704), Love Fool at the Arathi Basin Blacksmith
+    { EVENT_LOVE_IS_IN_THE_AIR, EVENT_CTA_ARATHI_BASIN },
+};
+
+static bool EnforceEventBGs = false;
+
+class cta_switch_world_script : public WorldScript
+{
+public:
+    cta_switch_world_script() : WorldScript("cta_switch_world_script", {
+        WORLDHOOK_ON_AFTER_CONFIG_LOAD
+    }) { }
+
+    void OnAfterConfigLoad(bool /*reload*/) override
+    {
+        EnforceEventBGs = sConfigMgr->GetOption<bool>("ModCTASwitch.EnforceEventBGs", false);
+    }
+};
+
 class cta_switch_event_script : public GameEventScript
 {
+    // Returns 0 when no holiday enforces a CTA
+    static uint16 GetRequiredCTA()
+    {
+        if (!EnforceEventBGs)
+            return 0;
+
+        for (auto const& [holiday, cta] : HolidayRequiredCTAs)
+            if (sGameEventMgr->IsActiveEvent(holiday))
+                return cta;
+
+        return 0;
+    }
+
+    // Returns true when a holiday enforces a CTA, so the regular switch must be skipped
+    static bool EnforceRequiredCTA(uint16 eventId)
+    {
+        uint16 required = GetRequiredCTA();
+        if (!required)
+            return false;
+
+        if (eventId == required)
+            return true;
+
+        LOG_INFO("module", "[CTA-Switch]: Event BGs enforced, replacing CTA event {} with {}", eventId, required);
+        sGameEventMgr->StopEvent(eventId, true);
+        sGameEventMgr->StartEvent(required, true);
+        return true;
+    }
+
+    // A holiday started while a CTA is running: swap it for the required one
+    static void EnforceOnHolidayStart()
+    {
+        uint16 required = GetRequiredCTA();
+        if (!required)
+            return;
+
+        bool hadCTA = false;
+
+        for (uint16 cta : CTAEvents)
+        {
+            if (cta == required || !sGameEventMgr->IsActiveEvent(cta))
+                continue;
+
+            hadCTA = true;
+            sGameEventMgr->StopEvent(cta, true);
+        }
+
+        if (hadCTA && !sGameEventMgr->IsActiveEvent(required))
+            sGameEventMgr->StartEvent(required, true);
+    }
+
 public:
     cta_switch_event_script() : GameEventScript("cta_switch_event_script", {
         GAMEEVENTHOOK_ON_START,
@@ -29,8 +111,15 @@ public:
         if (!sConfigMgr->GetOption<int>("ModCTASwitch.Enable", 0))
             return;
 
+        if (std::find(CTAEvents.begin(), CTAEvents.end(), eventId) != CTAEvents.end() && EnforceRequiredCTA(eventId))
+            return;
+
         switch (eventId)
         {
+            case EVENT_CHILDRENS_WEEK:
+            case EVENT_LOVE_IS_IN_THE_AIR:
+                EnforceOnHolidayStart();
+                break;
             case EVENT_CTA_WARSONG_GULCH:
 
                 if (!sConfigMgr->GetOption<int>("ModCTASwitch.SwitchWsg", EVENT_CTA_WARSONG_GULCH))
@@ -158,7 +247,10 @@ public:
                     !sGameEventMgr->IsActiveEvent(EVENT_CTA_ISLE_OF_CONQUEST) &&
                     !sGameEventMgr->IsActiveEvent(EVENT_CTA_STRAND_OF_THE_ANCIENTS))
                 {
-                    sGameEventMgr->StartEvent(urand(EVENT_CTA_WARSONG_GULCH, EVENT_CTA_EYE_OF_THE_STORM), true);
+                    if (uint16 required = GetRequiredCTA())
+                        sGameEventMgr->StartEvent(required, true);
+                    else
+                        sGameEventMgr->StartEvent(urand(EVENT_CTA_WARSONG_GULCH, EVENT_CTA_EYE_OF_THE_STORM), true);
                 }
 
                 break;
@@ -205,5 +297,6 @@ public:
 
 void Addmod_cta_switch_eventScripts()
 {
+    new cta_switch_world_script();
     new cta_switch_event_script();
 }

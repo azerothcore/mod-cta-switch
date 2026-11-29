@@ -30,3 +30,18 @@ ModCTASwitch.SwitchEots = 19
 ModCTASwitch.SwitchSota = 20
 ModCTASwitch.SwitchIoc = 18
 ModCTASwitch.DailyCTA = 1
+
+#
+#    ModCTASwitch.EnforceEventBGs
+#        Description: While a holiday with battleground achievements is running, force the Call to Arms! onto
+#                     a battleground those achievements need, overriding the Switch* options above.
+#                     Children's Week (School of Hard Knocks): Alterac Valley.
+#                     Love is in the Air (I Pitied The Fool): Arathi Basin.
+#                     Any other Call to Arms! that starts, or is already running when the holiday starts, is
+#                     replaced by that one. DailyCTA also picks it.
+#                     Does not start a Call to Arms! when none is running.
+#        Default:     0 - Disabled
+#                     1 - Enabled
+#
+
+ModCTASwitch.EnforceEventBGs = 0
